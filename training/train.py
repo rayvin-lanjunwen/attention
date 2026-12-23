@@ -4,7 +4,7 @@ from typing import Any, Optional
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
-from reinforce_baselines import Baseline, rollout
+from .reinforce_baselines import Baseline, rollout
 from tqdm import tqdm
 
 

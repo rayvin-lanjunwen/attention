@@ -1,4 +1,11 @@
+# Core dependencies
+torch
 numpy
 scipy
 tqdm
+
+# Visualization
+matplotlib
+
+# Testing
 pytest

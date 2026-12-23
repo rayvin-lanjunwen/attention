@@ -1,5 +1,5 @@
 import torch
-from problems.state_tsp import StateTSP
+from problems.tsp import StateTSP
 
 
 def test_state_tsp_closed_tour():

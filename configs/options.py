@@ -11,6 +11,13 @@ def get_options(args: Optional[list[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Attention Model for TSP")
 
     # 2. 问题和数据
+    parser.add_argument(
+        "--problem",
+        type=str,
+        default="tsp",
+        choices=["tsp"],
+        help="组合优化问题类型（后续可扩展 cvrp 等）",
+    )
     parser.add_argument("--graph_size", type=int, default=20, help="TSP城市节点数")
     parser.add_argument("--batch_size", type=int, default=512, help="训练批次大小")
     parser.add_argument("--epoch_size", type=int, default=1280000, help="每个Epoch为512*2500步")
@@ -50,10 +57,10 @@ def get_options(args: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--bl_warmup_epochs", type=int, default=1, help="Warmup基线的预热轮数")
     parser.add_argument("--exp_beta", type=float, default=0.8, help="指数滑动平均系数")
 
-    # 6. 保存路径
-    parser.add_argument("--save_dir", type=str, default="outputs", help="模型保存目录")
+    # 6. 保存路径（实际按 <save_dir>/<problem>/<problem><graph_size>/{checkpoints,logs,figures} 组织）
+    parser.add_argument("--save_dir", type=str, default="outputs", help="实验产物根目录")
 
-    # 7. 解析与校验、
+    # 7. 解析与校验
     opts = parser.parse_args(args)
     opts.use_cuda = torch.cuda.is_available() and not opts.no_cuda
     assert opts.epoch_size % opts.batch_size == 0, "epoch_size必须是batch_size的整数倍"

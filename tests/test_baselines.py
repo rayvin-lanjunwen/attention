@@ -2,7 +2,7 @@ import torch
 
 from nets import AttentionModel
 from problems import TSP
-from reinforce_baselines import (
+from training import (
     BaselineDataset,
     ExponentialBaseline,
     RolloutBaseline,

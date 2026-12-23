@@ -1,8 +1,7 @@
 import torch
 
 from nets import AttentionModel
-from reinforce_baselines import ExponentialBaseline
-from train import train_batch
+from training import ExponentialBaseline, train_batch
 
 
 def test_single_batch_reinforce_overfit() -> None:

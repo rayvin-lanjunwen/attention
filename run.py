@@ -1,23 +1,29 @@
 import argparse
-import os
+import json
 
 import torch
 
+from configs import get_options
 from nets import AttentionModel
-from options import get_options
 from problems import TSP
-from reinforce_baselines import (
+from training import (
     Baseline,
     ExponentialBaseline,
     NoBaseline,
     RolloutBaseline,
     WarmupBaseline,
+    train_epoch,
+    validate,
 )
-from train import train_epoch, validate
+from utils import get_experiment_paths
+
+PROBLEMS = {
+    "tsp": TSP,
+}
 
 
 def run(opts: argparse.Namespace) -> None:
-    """运行训练和验证流程"""
+    """运行训练和验证流程。"""
 
     # 随机种子与设备
     torch.manual_seed(opts.seed)
@@ -25,10 +31,13 @@ def run(opts: argparse.Namespace) -> None:
         torch.cuda.manual_seed_all(opts.seed)
     device = torch.device("cuda:0" if opts.use_cuda else "cpu")
     print(f"使用设备：{device}")
-    os.makedirs(opts.save_dir, exist_ok=True)
 
-    # 1. 初始化问题与模型
-    problem = TSP
+    # 1. 初始化问题、实验输出目录与模型
+    problem = PROBLEMS[opts.problem]
+    exp_paths = get_experiment_paths(opts.save_dir, problem.NAME, opts.graph_size).ensure_dirs()
+    with open(exp_paths.exp_dir / "config.json", "w", encoding="utf-8") as f:
+        json.dump(vars(opts), f, indent=2, ensure_ascii=False)
+
     model = AttentionModel(
         embedding_dim=opts.embedding_dim,
         n_encode_layers=opts.n_encode_layers,
@@ -81,7 +90,7 @@ def run(opts: argparse.Namespace) -> None:
         )
         if val_cost < best_val_cost:
             best_val_cost = val_cost
-            save_path = os.path.join(opts.save_dir, f"best_tsp{opts.graph_size}.pt")
+            save_path = exp_paths.best_checkpoint(problem.NAME, opts.graph_size)
             torch.save(model.state_dict(), save_path)
             print(f" -> 刷新最佳模型！已保存至 {save_path} (val_cost={best_val_cost:.4f})")
 

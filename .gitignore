@@ -1,7 +1,19 @@
+# Python
 .venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 .pytest_cache/
+*.egg-info/
+
+# Experiment artifacts
 outputs/
 *.pt
+*.pth
+*.log
+
+# IDE & OS
 .vscode/
+.idea/
+.DS_Store
+Thumbs.db

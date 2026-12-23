@@ -1,2 +1,4 @@
-from .problem_tsp import TSP, TSPDataset
-from .state_tsp import StateTSP
+from .cvrp import StateCVRP
+from .tsp import TSP, StateTSP, TSPDataset
+
+__all__ = ["TSP", "TSPDataset", "StateTSP", "StateCVRP"]
