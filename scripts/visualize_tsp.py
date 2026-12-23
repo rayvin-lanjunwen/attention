@@ -1,7 +1,10 @@
+"""随机路径与 Attention Model 贪心路径对比可视化脚本。"""
+
 import argparse
 from pathlib import Path
 import sys
 
+# 支持以 `python scripts/visualize_tsp.py` 方式直接运行时导入项目根目录模块
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -15,6 +18,7 @@ from utils import get_experiment_paths, plot_tour
 
 
 def parse_args() -> argparse.Namespace:
+    """解析路径对比可视化脚本的命令行参数。"""
     parser = argparse.ArgumentParser(description="TSP 路径对比可视化")
     parser.add_argument("--graph_size", type=int, default=20, help="TSP 城市节点数")
     parser.add_argument(
@@ -50,7 +54,7 @@ def main() -> None:
     )
     save_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # 1. 加载模型与权重（映射到本机 CPU）
+    # 1. 按默认训练结构 (d=128, L=3, H=8) 加载权重（映射到本机 CPU）
     model = AttentionModel(embedding_dim=128, n_encode_layers=3, n_heads=8, problem=TSP)
     state_dict = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     model.load_state_dict(state_dict)

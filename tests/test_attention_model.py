@@ -1,9 +1,12 @@
+"""AttentionModel 解码行为与 REINFORCE 反向传播单元测试。"""
+
 import torch
 
 from nets import AttentionModel
 
 
 def test_attention_model_greedy_and_sampling() -> None:
+    """验证贪心解码的确定性、采样解码的输出合法性及各张量维度。"""
     torch.manual_seed(0)
     model = AttentionModel(embedding_dim=64, n_encode_layers=2, n_heads=4)
     model.eval()
@@ -30,6 +33,7 @@ def test_attention_model_greedy_and_sampling() -> None:
 
 
 def test_attention_model_reinforce_backward() -> None:
+    """验证 REINFORCE 策略梯度损失能将有限非空梯度回传至模型全部参数。"""
     model = AttentionModel(embedding_dim=64, n_encode_layers=2, n_heads=4)
     model.set_decode_type("sampling")
     x = torch.rand(4, 20, 2)

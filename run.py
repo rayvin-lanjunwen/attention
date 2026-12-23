@@ -1,3 +1,5 @@
+"""Attention Model 路由问题统一训练入口脚本。"""
+
 import argparse
 import json
 
@@ -17,22 +19,23 @@ from training import (
 )
 from utils import get_experiment_paths
 
+# 支持的组合优化问题注册表（后续接入 CVRP 时在此注册）
 PROBLEMS = {
     "tsp": TSP,
 }
 
 
 def run(opts: argparse.Namespace) -> None:
-    """运行训练和验证流程。"""
+    """按解析后的实验配置执行完整训练、贪心验证与最佳权重归档流程。"""
 
-    # 随机种子与设备
+    # 固定随机种子并选择运行设备
     torch.manual_seed(opts.seed)
     if opts.use_cuda:
         torch.cuda.manual_seed_all(opts.seed)
     device = torch.device("cuda:0" if opts.use_cuda else "cpu")
     print(f"使用设备：{device}")
 
-    # 1. 初始化问题、实验输出目录与模型
+    # 1. 初始化问题、实验输出目录（保存超参数快照）与模型
     problem = PROBLEMS[opts.problem]
     exp_paths = get_experiment_paths(opts.save_dir, problem.NAME, opts.graph_size).ensure_dirs()
     with open(exp_paths.exp_dir / "config.json", "w", encoding="utf-8") as f:
@@ -47,7 +50,7 @@ def run(opts: argparse.Namespace) -> None:
         problem=problem,
     ).to(device)
 
-    # 2. 构造基线
+    # 2. 构造 REINFORCE 方差缩减基线（Rollout 基线可按配置外包 Warmup 预热阶段）
     if opts.baseline == "rollout":
         baseline: Baseline = RolloutBaseline(
             model,
@@ -66,16 +69,16 @@ def run(opts: argparse.Namespace) -> None:
     else:
         baseline = NoBaseline()
 
-    # 3. 优化器、学习率调度器与固定验证集
+    # 3. 初始化优化器、指数学习率调度器与固定验证集
     optimizer = torch.optim.Adam(model.parameters(), lr=opts.lr_model)
     lr_scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=opts.lr_decay)
     val_dataset = problem.make_dataset(size=opts.graph_size, num_samples=opts.val_size)
 
-    # 4. 记录未训练时的初始验证分数
+    # 4. 记录未训练时的初始验证分数，作为最佳成绩基准
     best_val_cost = validate(model, val_dataset, batch_size=opts.eval_batch_size, device=device)
     print(f"初始验证集平均路径长度: {best_val_cost:.4f}")
 
-    # 5. 主训练循环和刷新最佳权重即保存
+    # 5. 主训练循环：每轮评估固定验证集，刷新最佳成绩即保存模型权重
     for epoch in range(opts.n_epochs):
         val_cost = train_epoch(
             model,

@@ -1,3 +1,5 @@
+"""TSP 问题定义、数据集与状态机代价一致性的单元测试。"""
+
 import pytest
 import torch
 from torch.utils.data import DataLoader
@@ -5,6 +7,7 @@ from problems import TSP
 
 
 def test_tsp_dataset_and_dataloader() -> None:
+    """验证 TSPDataset 坐标范围、单样本尺寸及 DataLoader 批加载形状。"""
     ds = TSP.make_dataset(size=20, num_samples=32)
     assert len(ds) == 32
     assert ds[0].shape == (20, 2)
@@ -16,6 +19,7 @@ def test_tsp_dataset_and_dataloader() -> None:
 
 
 def test_get_costs_invariance_and_invalid() -> None:
+    """验证 TSP.get_costs 对起点平移与反向遍历的不变性，以及对非法路径的拦截。"""
     loc = torch.tensor(
         [[[0.0, 0.0], [3.0, 0.0], [3.0, 4.0], [0.0, 4.0]]]
     )  # (1, 4, 2)，周长 14.0
@@ -35,6 +39,7 @@ def test_get_costs_invariance_and_invalid() -> None:
 
 
 def test_state_and_problem_cost_match() -> None:
+    """验证 StateTSP 逐步累计闭合代价与 TSP.get_costs 批量计算结果一致。"""
     loc = torch.rand(4, 20, 2)
     pi = torch.stack([torch.randperm(20) for _ in range(4)])  # (4, 20)
 

@@ -1,3 +1,5 @@
+"""REINFORCE 各类方差缩减基线的单元测试。"""
+
 import torch
 
 from nets import AttentionModel
@@ -11,6 +13,7 @@ from training import (
 
 
 def test_exponential_and_warmup_baseline() -> None:
+    """验证 ExponentialBaseline 的 EMA 递推与 WarmupBaseline 的 alpha 过渡行为。"""
     # 1. 验证 ExponentialBaseline 的 EMA 更新公式
     exp_bl = ExponentialBaseline(beta=0.8)
     v1, l1 = exp_bl.eval(torch.zeros(2), torch.tensor([10.0, 10.0]))
@@ -39,6 +42,7 @@ def test_exponential_and_warmup_baseline() -> None:
 
 
 def test_rollout_baseline_ttest_update() -> None:
+    """验证 RolloutBaseline 的深拷贝独立性及单侧配对 t 检验触发条件。"""
     torch.manual_seed(0)
     m = AttentionModel(embedding_dim=32, n_encode_layers=1, n_heads=4)
     bl = RolloutBaseline(

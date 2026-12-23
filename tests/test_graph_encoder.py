@@ -1,9 +1,12 @@
+"""GraphAttentionEncoder 输出维度、排列对称性与梯度流单元测试。"""
+
 import torch
 
 from nets import GraphAttentionEncoder
 
 
 def test_encoder_output_shapes_and_no_nan() -> None:
+    """验证 BatchNorm/InstanceNorm 与不同输入模式下编码器输出形状及数值有限性。"""
     # 情况 1：直接输入原始二维坐标 (node_dim=2) + 默认 BatchNorm
     enc_raw = GraphAttentionEncoder(
         n_heads=8, embed_dim=128, n_layers=3, node_dim=2
@@ -32,6 +35,7 @@ def test_encoder_output_shapes_and_no_nan() -> None:
 
 
 def test_encoder_permutation_equivariance() -> None:
+    """验证编码器对节点嵌入满足排列等变性、对整图嵌入满足排列不变性。"""
     torch.manual_seed(0)
     enc = GraphAttentionEncoder(
         n_heads=8, embed_dim=128, n_layers=3, node_dim=2
@@ -53,6 +57,7 @@ def test_encoder_permutation_equivariance() -> None:
 
 
 def test_encoder_backward_gradients() -> None:
+    """验证编码器所有可训练参数均能获得有限非空梯度。"""
     enc = GraphAttentionEncoder(
         n_heads=8, embed_dim=128, n_layers=3, node_dim=2
     )

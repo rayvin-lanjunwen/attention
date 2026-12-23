@@ -1,3 +1,5 @@
+"""端到端小批次 REINFORCE 过拟合健全性测试。"""
+
 import torch
 
 from nets import AttentionModel

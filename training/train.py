@@ -1,3 +1,5 @@
+"""REINFORCE 单步更新、单轮训练循环与贪心验证引擎。"""
+
 import argparse
 from typing import Any, Optional
 
@@ -14,7 +16,11 @@ def validate(
     batch_size: int = 1024,
     device: Optional[torch.device] = None,
 ) -> float:
-    """用贪心模式评估模型在固定验证集 dataset 上的平均路径长度"""
+    """用贪心解码评估模型在固定验证集上的平均路径长度。
+
+    Note:
+        内部调用 rollout，会将 model 置为 eval 模式与 'greedy' 解码策略。
+    """
     cost = rollout(model, dataset, batch_size=batch_size, device=device)
     return cost.mean().item()
 
@@ -27,19 +33,30 @@ def train_batch(
     device: torch.device,
     max_grad_norm: float = 1.0,
 ) -> tuple[float, float]:
-    """训练一个批次"""
+    """执行单批次 REINFORCE 策略梯度更新。
+
+    调用前需确保 model 处于 train 模式且 decode_type 为 'sampling'。
+    策略梯度目标为 E[(cost - b(x)).detach() * log_likelihood]，可选叠加基线自身损失。
+
+    Returns:
+        (avg_cost, loss_val): 当前批次的平均采样路径长度与标量训练损失。
+    """
     x, bl_val = baseline.unwrap_batch(batch)
     x = x.to(device)
     if bl_val is not None:
         bl_val = bl_val.to(device)
-    cost, log_likelihood = model(x)
+
+    cost, log_likelihood = model(x)  # cost, log_likelihood: (B,)
     if bl_val is None:
         bl_val, bl_loss = baseline.eval(x, cost)
     else:
         bl_loss = 0.0
+
+    # REINFORCE 优势项不参与反传，梯度仅经由策略对数似然（与可选 bl_loss）回传
     advantage = (cost - bl_val).detach()
     reinforce_loss = (advantage * log_likelihood).mean()
     loss = reinforce_loss + bl_loss
+
     optimizer.zero_grad()
     loss.backward()
     if max_grad_norm > 0:
@@ -59,11 +76,18 @@ def train_epoch(
     opts: argparse.Namespace,
     device: torch.device,
 ) -> float:
-    """训练一个 epoch"""
+    """运行单个完整训练轮次，并返回该轮结束后的验证集贪心平均路径长度。
+
+    每轮在线重新采样 epoch_size 个随机问题实例（防止过拟合固定训练集），依次完成
+    基线预计算、批循环策略更新、学习率调度、固定验证集贪心评估及基线轮末回调。
+    """
+    # 1. 在线采样当轮训练集，并由基线按需预计算逐样本基线值
     training_dataset = baseline.wrap_dataset(
         problem.make_dataset(size=opts.graph_size, num_samples=opts.epoch_size)
     )
     training_dataloader = DataLoader(training_dataset, batch_size=opts.batch_size, shuffle=True)
+
+    # 2. 切换为训练与采样模式，执行一轮 REINFORCE 参数更新
     model.train()
     model.set_decode_type("sampling")
     pbar = tqdm(training_dataloader, desc=f"Epoch {epoch}", leave=False)
@@ -72,6 +96,8 @@ def train_epoch(
             model, optimizer, baseline, batch, device, max_grad_norm=opts.max_grad_norm
         )
         pbar.set_postfix({"cost": f"{avg_cost:.3f}", "loss": f"{loss_val:.3f}"})
+
+    # 3. 轮末学习率衰减、固定验证集贪心评估与基线更新回调
     lr_scheduler.step()
     avg_val_cost = validate(model, val_dataset, batch_size=opts.eval_batch_size, device=device)
     baseline.epoch_callback(model, epoch)

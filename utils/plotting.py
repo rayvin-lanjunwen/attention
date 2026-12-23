@@ -1,3 +1,5 @@
+"""路由问题路径可视化共享绘图工具。"""
+
 from typing import Optional
 
 from matplotlib.axes import Axes
@@ -16,7 +18,19 @@ def plot_tour(
     title_fontsize: float = 12.0,
     legend_fontsize: Optional[float] = None,
 ) -> None:
-    """在指定子图 ax 上绘制单张闭合 TSP 路径。"""
+    """在指定子图 ax 上绘制单张单位正方形 [0, 1]^2 内的闭合 TSP 路径。
+
+    Args:
+        ax: 目标 Matplotlib 子图对象。
+        coords: 城市二维坐标，形状为 (N, 2)。
+        tour: 城市访问顺序索引，形状为 (N,)。
+        title: 子图标题文本。
+        linewidth: 路径连线线宽。
+        markersize: 城市节点圆点大小。
+        start_size: 起点五角星标记面积大小。
+        title_fontsize: 子图标题字号。
+        legend_fontsize: 图例字号；为 None 时沿用 Matplotlib 默认字号。
+    """
     ordered = coords[tour]  # (N, 2) 按访问顺序重排坐标
     closed = torch.cat([ordered, ordered[:1]], dim=0)  # (N+1, 2) 末尾补回起点闭合
 
