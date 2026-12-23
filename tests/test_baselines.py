@@ -1,14 +1,16 @@
 """REINFORCE 各类方差缩减基线的单元测试。"""
 
 import torch
+from torch.utils.data import DataLoader
 
 from nets import AttentionModel
-from problems import TSP
+from problems import CVRP, TSP
 from training import (
     BaselineDataset,
     ExponentialBaseline,
     RolloutBaseline,
     WarmupBaseline,
+    train_batch,
 )
 
 
@@ -61,3 +63,25 @@ def test_rollout_baseline_ttest_update() -> None:
     bl.mean = bl.bl_vals.mean().item()
     bl.epoch_callback(m, epoch=2)
     assert bl.epoch == 2
+
+
+def test_cvrp_rollout_baseline_and_train_batch() -> None:
+    """验证 CVRP 字典批次在 RolloutBaseline 预计算、DataLoader 拼装与 train_batch 中全链路打通。"""
+    torch.manual_seed(0)
+    device = torch.device("cpu")
+    model = AttentionModel(embedding_dim=32, n_encode_layers=1, n_heads=4, problem=CVRP)
+    bl = RolloutBaseline(
+        model, CVRP, graph_size=10, eval_size=16, eval_batch_size=8, epoch=0
+    )
+
+    ds = CVRP.make_dataset(size=10, num_samples=8)
+    wrapped = bl.wrap_dataset(ds)
+    assert isinstance(wrapped, BaselineDataset)
+    batch = next(iter(DataLoader(wrapped, batch_size=4)))
+
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+    model.train()
+    model.set_decode_type("sampling")
+    avg_cost, loss_val = train_batch(model, optimizer, bl, batch, device, max_grad_norm=1.0)
+    assert avg_cost > 0
+    assert torch.isfinite(torch.tensor(loss_val))

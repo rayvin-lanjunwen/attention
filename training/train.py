@@ -6,6 +6,9 @@ from typing import Any, Optional
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
+
+from utils import move_to
+
 from .reinforce_baselines import Baseline, rollout
 from tqdm import tqdm
 
@@ -42,7 +45,7 @@ def train_batch(
         (avg_cost, loss_val): 当前批次的平均采样路径长度与标量训练损失。
     """
     x, bl_val = baseline.unwrap_batch(batch)
-    x = x.to(device)
+    x = move_to(x, device)
     if bl_val is not None:
         bl_val = bl_val.to(device)
 

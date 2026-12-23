@@ -20,10 +20,15 @@ def get_options(args: Optional[list[str]] = None) -> argparse.Namespace:
         "--problem",
         type=str,
         default="tsp",
-        choices=["tsp"],
-        help="组合优化问题类型（后续可扩展 cvrp 等）",
+        choices=["tsp", "cvrp"],
+        help="组合优化问题类型（tsp 或 cvrp）",
     )
-    parser.add_argument("--graph_size", type=int, default=20, help="问题图规模（TSP 为城市节点数）")
+    parser.add_argument(
+        "--graph_size",
+        type=int,
+        default=20,
+        help="问题图规模（TSP 为城市节点数，CVRP 为客户节点数）",
+    )
     parser.add_argument("--batch_size", type=int, default=512, help="训练批次大小")
     parser.add_argument(
         "--epoch_size",

@@ -8,6 +8,8 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
+from utils import move_to
+
 
 def rollout(
     model: nn.Module,
@@ -38,7 +40,7 @@ def rollout(
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
     with torch.no_grad():
         for batch in loader:
-            batch = batch.to(device)
+            batch = move_to(batch, device)
             cost, _ = model(batch)
             costs.append(cost.cpu())
     return torch.cat(costs, dim=0)
@@ -59,7 +61,7 @@ class Baseline:
         """从 DataLoader 产出的批次中拆分出 (模型输入 x, 预计算基线值 bl_val)。"""
         return batch, None
 
-    def eval(self, x: torch.Tensor, c: torch.Tensor) -> tuple[Union[torch.Tensor, float], float]:
+    def eval(self, x: Any, c: torch.Tensor) -> tuple[Union[torch.Tensor, float], float]:
         """在线评估当前批次的基线值与基线自身损失，返回 (bl_val, bl_loss)。"""
         raise NotImplementedError("子类必须实现eval方法")
 
@@ -71,7 +73,7 @@ class Baseline:
 class NoBaseline(Baseline):
     """零基线（退化为无基线原始 REINFORCE，常用于消融实验或调试）。"""
 
-    def eval(self, x: torch.Tensor, c: torch.Tensor) -> tuple[float, float]:
+    def eval(self, x: Any, c: torch.Tensor) -> tuple[float, float]:
         return 0.0, 0.0
 
 
@@ -87,7 +89,7 @@ class ExponentialBaseline(Baseline):
         self.beta = beta
         self.v: Optional[torch.Tensor] = None
 
-    def eval(self, x: torch.Tensor, c: torch.Tensor) -> tuple[torch.Tensor, float]:
+    def eval(self, x: Any, c: torch.Tensor) -> tuple[torch.Tensor, float]:
         """更新并返回当前 EMA 基线标量（detach 阻断梯度回传），无额外基线损失。"""
         if self.v is None:
             self.v = c.mean().detach()
@@ -108,7 +110,7 @@ class BaselineDataset(Dataset):
     def __len__(self) -> int:
         return len(self.dataset)
 
-    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+    def __getitem__(self, idx: int) -> dict[str, Any]:
         return {"data": self.dataset[idx], "baseline": self.baseline[idx]}
 
 
@@ -152,11 +154,11 @@ class RolloutBaseline(Baseline):
         bl_vals = rollout(self.model, dataset, batch_size=self.eval_batch_size)
         return BaselineDataset(dataset, bl_vals)
 
-    def unwrap_batch(self, batch: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+    def unwrap_batch(self, batch: dict[str, Any]) -> tuple[Any, torch.Tensor]:
         """从 BaselineDataset 批次字典中提取 (样本输入, 预计算基线代价)。"""
         return batch["data"], batch["baseline"]
 
-    def eval(self, x: torch.Tensor, c: torch.Tensor) -> tuple[torch.Tensor, float]:
+    def eval(self, x: Any, c: torch.Tensor) -> tuple[torch.Tensor, float]:
         """在线贪心前向计算单批次基线代价（未经过 wrap_dataset 预计算时的回退路径）。"""
         with torch.no_grad():
             self.model.eval()
@@ -202,7 +204,7 @@ class WarmupBaseline(Baseline):
             return self.baseline.unwrap_batch(batch)
         return self.warmup_baseline.unwrap_batch(batch)
 
-    def eval(self, x: torch.Tensor, c: torch.Tensor) -> tuple[Union[torch.Tensor, float], float]:
+    def eval(self, x: Any, c: torch.Tensor) -> tuple[Union[torch.Tensor, float], float]:
         """按权重 alpha 在目标基线与 EMA 预热基线之间做线性插值。"""
         if self.alpha == 1.0:
             return self.baseline.eval(x, c)

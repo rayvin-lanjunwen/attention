@@ -1,12 +1,12 @@
 """路径规划问题的注意力模型（Attention Model, Kool et al., ICLR 2019）。"""
 
 import math
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, Union
 
 import torch
 import torch.nn as nn
 
-from problems import TSP, StateTSP
+from problems import TSP, StateCVRP, StateTSP
 from .graph_encoder import GraphAttentionEncoder
 
 
@@ -25,11 +25,11 @@ class AttentionModelFixed(NamedTuple):
 
 
 class AttentionModel(nn.Module):
-    """基于编码器-自回归解码器架构的路由问题注意力模型（当前支持 TSP）。
+    """基于编码器-自回归解码器架构的路由问题注意力模型（支持 TSP 与 CVRP）。
 
     编码阶段由 GraphAttentionEncoder 提取节点与整图表示；解码阶段每步结合静态图嵌入
     与动态路径上下文，先通过多头 glimpse 注意力细化查询向量，再经单头兼容性打分与
-    Tanh 裁剪输出各未访问节点的对数概率分布。
+    Tanh 裁剪输出各可行节点的对数概率分布。
     """
 
     def __init__(
@@ -50,8 +50,23 @@ class AttentionModel(nn.Module):
         self.n_heads = n_heads
         self.head_dim = embedding_dim // n_heads
         self.problem = problem
+        self.is_vrp = problem.NAME == "cvrp"
 
-        self.init_embed = nn.Linear(2, embedding_dim)  # 原始二维坐标 (B, N, 2) -> (B, N, D)
+        if self.is_vrp:
+            # CVRP：仓库为 2 维坐标，客户为 3 维特征 (x, y, demand)，用独立线性层区分角色
+            self.init_embed_depot = nn.Linear(2, embedding_dim)
+            self.init_embed = nn.Linear(3, embedding_dim)
+            # 动态上下文为 [当前节点嵌入 h_{pi_{t-1}}; 剩余容量 D_t]，维度 D + 1
+            step_context_dim = embedding_dim + 1
+        elif problem.NAME == "tsp":
+            # TSP：原始二维坐标 (B, N, 2) -> (B, N, D)
+            self.init_embed = nn.Linear(2, embedding_dim)
+            # 解码第 0 步尚无起点/上一节点时，用于替代 [h_{pi_0}; h_{pi_{t-1}}] 的可学习占位向量 [v^f, v^l]
+            self.W_placeholder = nn.Parameter(torch.empty(2 * embedding_dim).uniform_(-1, 1))
+            step_context_dim = 2 * embedding_dim
+        else:
+            raise ValueError(f"暂不支持的问题类型: {problem.NAME}")
+
         self.embedder = GraphAttentionEncoder(
             n_heads=n_heads,
             embed_dim=embedding_dim,
@@ -59,13 +74,11 @@ class AttentionModel(nn.Module):
             node_dim=None,
             normalization=normalization,
         )
-        # 解码第 0 步尚无起点/上一节点时，用于替代 [h_{pi_0}; h_{pi_{t-1}}] 的可学习占位向量 [v^f, v^l]
-        self.W_placeholder = nn.Parameter(torch.empty(2 * embedding_dim).uniform_(-1, 1))
         # 一次性将节点嵌入投影为 glimpse_K、glimpse_V 与最终指针打分的 logit_K（3 * D）
         self.project_node_embeddings = nn.Linear(embedding_dim, 3 * embedding_dim, bias=False)
-        # 将上下文查询的线性投影拆分为静态项 W_fixed * h_bar 与动态项 W_step * [h_first; h_prev]
+        # 将上下文查询的线性投影拆分为静态项 W_fixed * h_bar 与动态项 W_step * step_context
         self.project_fixed_context = nn.Linear(embedding_dim, embedding_dim, bias=False)
-        self.project_step_context = nn.Linear(2 * embedding_dim, embedding_dim, bias=False)
+        self.project_step_context = nn.Linear(step_context_dim, embedding_dim, bias=False)
         # 多头 glimpse 注意力的输出投影矩阵 W^O
         self.project_out = nn.Linear(embedding_dim, embedding_dim, bias=False)
 
@@ -73,6 +86,23 @@ class AttentionModel(nn.Module):
         """设置自回归解码策略：'greedy'（贪心验证/基线）或 'sampling'（策略采样训练）。"""
         assert decode_type in ["greedy", "sampling"], "解码类型必须是 'greedy' 或 'sampling'"
         self.decode_type = decode_type
+
+    def _init_embed(self, input: Union[torch.Tensor, dict[str, torch.Tensor]]) -> torch.Tensor:
+        """将原始问题输入映射到初始节点嵌入张量。
+
+        - TSP:  input (B, N, 2) -> (B, N, D)
+        - CVRP: input {'depot': (B, 2), 'loc': (B, N, 2), 'demand': (B, N)} -> (B, N + 1, D)，
+                其中 0 号位为仓库嵌入，1~N 号位为客户嵌入。
+        """
+        if self.is_vrp:
+            assert isinstance(input, dict), "CVRP 输入必须是包含 depot、loc、demand 的字典"
+            depot_embed = self.init_embed_depot(input["depot"]).unsqueeze(1)  # (B, 1, D)
+            node_feats = torch.cat(
+                (input["loc"], input["demand"].unsqueeze(-1)), dim=-1
+            )  # (B, N, 3)
+            node_embed = self.init_embed(node_feats)  # (B, N, D)
+            return torch.cat((depot_embed, node_embed), dim=1)  # (B, N + 1, D)
+        return self.init_embed(input)  # (B, N, D)
 
     def _precompute(self, embeddings: torch.Tensor) -> AttentionModelFixed:
         """预计算整图静态上下文查询以及解码各步共享的 K/V 投影。"""
@@ -103,16 +133,25 @@ class AttentionModel(nn.Module):
             logit_key=logit_key_fixed,
         )
 
-    def _get_parallel_step_context(self, embeddings: torch.Tensor, state: StateTSP) -> torch.Tensor:
-        """构造当前解码步的动态路径上下文特征，形状为 (B, 1, 2D)。
+    def _get_parallel_step_context(
+        self, embeddings: torch.Tensor, state: Union[StateTSP, StateCVRP]
+    ) -> torch.Tensor:
+        """构造当前解码步的动态路径上下文特征。
 
-        第 0 步尚无已访问节点，直接广播可学习占位向量 W_placeholder；
-        其余时间步拼接起点城市嵌入与上一访问城市嵌入 [h_{pi_0}; h_{pi_{t-1}}]。
+        - CVRP: 拼接当前节点嵌入与剩余容量 [h_{pi_{t-1}}; D_t]，形状为 (B, 1, D + 1)；
+                第 0 步车辆停在 0 号仓库且满载，直接取 [h_0; 1.0]，无需占位向量。
+        - TSP:  第 0 步广播 W_placeholder，其余步拼接 [h_{pi_0}; h_{pi_{t-1}}]，形状为 (B, 1, 2D)。
         """
         batch_size = embeddings.size(0)
+        batch_idx = torch.arange(batch_size, device=embeddings.device).unsqueeze(1)
+        if self.is_vrp:
+            cur_node = state.get_current_node()  # (B, 1)
+            cur_embed = embeddings[batch_idx, cur_node]  # (B, 1, D)
+            remaining_cap = state.get_remaining_capacity().unsqueeze(-1)  # (B, 1, 1)
+            return torch.cat((cur_embed, remaining_cap), dim=-1)  # (B, 1, D + 1)
+
         if state.i == 0:
             return self.W_placeholder.view(1, 1, -1).expand(batch_size, 1, -1)  # (B, 1, 2D)
-        batch_idx = torch.arange(batch_size, device=embeddings.device).unsqueeze(1)
         first_embed = embeddings[batch_idx, state.first_a]  # (B, 1, D)
         prev_embed = embeddings[batch_idx, state.prev_a]  # (B, 1, D)
         return torch.cat((first_embed, prev_embed), dim=-1)  # (B, 1, 2D)
@@ -184,17 +223,19 @@ class AttentionModel(nn.Module):
         return log_p.sum(dim=1)  # (B,)
 
     def _inner(
-        self, input: torch.Tensor, embeddings: torch.Tensor
+        self,
+        input: Union[torch.Tensor, dict[str, torch.Tensor]],
+        embeddings: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """核心自回归解码循环。
 
         Args:
-            input: 原始节点坐标，形状为 (B, N, 2)。
-            embeddings: 编码器输出的节点嵌入，形状为 (B, N, D)。
+            input: 原始问题输入（TSP 为 (B, N, 2) 张量，CVRP 为 depot/loc/demand 字典）。
+            embeddings: 编码器输出的节点嵌入，TSP 为 (B, N, D)，CVRP 为 (B, N + 1, D)。
 
         Returns:
             (_log_p, pi):
-                - _log_p: 各时间步所有候选节点的对数概率分布，形状为 (B, T, N)。
+                - _log_p: 各时间步所有候选节点的对数概率分布，形状为 (B, T, num_nodes)。
                 - pi: 自回归构造的完整访问序列，形状为 (B, T)。
         """
         outputs: list[torch.Tensor] = []
@@ -216,18 +257,22 @@ class AttentionModel(nn.Module):
             sequences.append(selected)
         return torch.stack(outputs, dim=1), torch.stack(sequences, dim=1)
 
-    def forward(self, input: torch.Tensor, return_pi: bool = False) -> tuple[torch.Tensor, ...]:
+    def forward(
+        self,
+        input: Union[torch.Tensor, dict[str, torch.Tensor]],
+        return_pi: bool = False,
+    ) -> tuple[torch.Tensor, ...]:
         """端到端编码、自回归解码并计算路径代价与策略对数似然。
 
         Args:
-            input: 批量问题输入张量，TSP 下为城市坐标 (B, N, 2)。
+            input: 批量问题输入，TSP 为城市坐标 (B, N, 2)，CVRP 为 {'depot', 'loc', 'demand'} 字典。
             return_pi: 是否额外返回解码得到的节点访问序列 pi。
 
         Returns:
             默认返回 (cost, ll)，形状均为 (B,)；当 return_pi=True 时返回 (cost, ll, pi)，
             其中 pi 形状为 (B, T)。
         """
-        embeddings, _ = self.embedder(self.init_embed(input))
+        embeddings, _ = self.embedder(self._init_embed(input))
         _log_p, pi = self._inner(input, embeddings)
         cost, _ = self.problem.get_costs(input, pi)
         ll = self._calc_log_likelihood(_log_p, pi)

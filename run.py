@@ -7,7 +7,7 @@ import torch
 
 from configs import get_options
 from nets import AttentionModel
-from problems import TSP
+from problems import CVRP, TSP
 from training import (
     Baseline,
     ExponentialBaseline,
@@ -19,9 +19,10 @@ from training import (
 )
 from utils import get_experiment_paths
 
-# 支持的组合优化问题注册表（后续接入 CVRP 时在此注册）
+# 支持的组合优化问题注册表
 PROBLEMS = {
     "tsp": TSP,
+    "cvrp": CVRP,
 }
 
 
