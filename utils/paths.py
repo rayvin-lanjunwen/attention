@@ -24,6 +24,18 @@ class ExperimentPaths(NamedTuple):
         """返回最佳模型权重的标准保存路径。"""
         return self.checkpoints_dir / f"best_{problem_name}{graph_size}.pt"
 
+    def epoch_checkpoint(self, epoch: int) -> Path:
+        """返回指定轮次的模型权重快照路径，如 epoch_000.pt。"""
+        return self.checkpoints_dir / f"epoch_{epoch:03d}.pt"
+
+    def latest_checkpoint(self) -> Path:
+        """返回用于断点续训的最新完整检查点路径。"""
+        return self.checkpoints_dir / "latest_ckpt.pt"
+
+    def metrics_file(self) -> Path:
+        """返回逐轮训练收敛日志 CSV 文件路径。"""
+        return self.logs_dir / "metrics.csv"
+
 
 def get_experiment_paths(
     output_root: Union[str, Path],

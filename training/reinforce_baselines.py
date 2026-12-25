@@ -69,6 +69,14 @@ class Baseline:
         """每个 epoch 结束后的状态更新回调（如更新冻结基线模型或调整预热权重）。"""
         pass
 
+    def state_dict(self) -> dict[str, Any]:
+        """导出基线内部状态，供断点续训持久化。"""
+        return {}
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        """从检查点恢复基线内部状态。"""
+        pass
+
 
 class NoBaseline(Baseline):
     """零基线（退化为无基线原始 REINFORCE，常用于消融实验或调试）。"""
@@ -94,8 +102,14 @@ class ExponentialBaseline(Baseline):
         if self.v is None:
             self.v = c.mean().detach()
         else:
-            self.v = self.beta * self.v + (1.0 - self.beta) * c.mean().detach()
+            self.v = self.beta * self.v.to(c.device) + (1.0 - self.beta) * c.mean().detach()
         return self.v, 0.0
+
+    def state_dict(self) -> dict[str, Any]:
+        return {"v": self.v.detach().cpu() if self.v is not None else None}
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        self.v = state_dict.get("v", None)
 
 
 class BaselineDataset(Dataset):
@@ -177,6 +191,19 @@ class RolloutBaseline(Baseline):
             if p_val < self.bl_alpha:
                 self._update_model(model, epoch)
 
+    def state_dict(self) -> dict[str, Any]:
+        return {
+            "model": self.model.state_dict(),
+            "epoch": self.epoch,
+        }
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        self.model.load_state_dict(state_dict["model"])
+        self.epoch = int(state_dict["epoch"])
+        # 重新在当前评估集上计算恢复后的基线模型分数，保持 bl_vals / mean 与模型一致
+        self.bl_vals = rollout(self.model, self.dataset, batch_size=self.eval_batch_size)
+        self.mean = self.bl_vals.mean().item()
+
 
 class WarmupBaseline(Baseline):
     """预热包装基线：训练前 n_epochs 轮从 ExponentialBaseline 平滑过渡到目标基线。
@@ -222,3 +249,15 @@ class WarmupBaseline(Baseline):
         """转发轮末回调至内部目标基线，并按 epoch 线性推进预热混合权重 alpha。"""
         self.baseline.epoch_callback(model, epoch)
         self.alpha = min(1.0, (epoch + 1) / float(self.n_epochs))
+
+    def state_dict(self) -> dict[str, Any]:
+        return {
+            "alpha": self.alpha,
+            "baseline": self.baseline.state_dict(),
+            "warmup_baseline": self.warmup_baseline.state_dict(),
+        }
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        self.alpha = float(state_dict["alpha"])
+        self.baseline.load_state_dict(state_dict["baseline"])
+        self.warmup_baseline.load_state_dict(state_dict["warmup_baseline"])

@@ -96,11 +96,24 @@ def get_options(args: Optional[list[str]] = None) -> argparse.Namespace:
         help="Exponential 基线（及 Warmup 阶段）的 EMA 平滑系数",
     )
 
-    # 6. 保存路径（实际按 <save_dir>/<problem>/<problem><graph_size>/{checkpoints,logs,figures} 组织）
+    # 6. 保存路径与断点续训（实际按 <save_dir>/<problem>/<problem><graph_size>/{checkpoints,logs,figures} 组织）
     parser.add_argument("--save_dir", type=str, default="outputs", help="实验产物根目录")
+    parser.add_argument(
+        "--checkpoint_epochs",
+        type=int,
+        default=1,
+        help="每隔多少个 epoch 保存一次独立权重快照 epoch_XXX.pt（1 表示每轮都存，0 表示仅存 best 与 latest）",
+    )
+    parser.add_argument(
+        "--resume",
+        type=str,
+        default=None,
+        help="断点续训检查点路径（传入 latest_ckpt.pt 路径，或传 'auto' 自动从当前实验目录恢复）",
+    )
 
     # 7. 解析与校验
     opts = parser.parse_args(args)
     opts.use_cuda = torch.cuda.is_available() and not opts.no_cuda
     assert opts.epoch_size % opts.batch_size == 0, "epoch_size必须是batch_size的整数倍"
+    assert opts.checkpoint_epochs >= 0, "checkpoint_epochs 必须为非负整数"
     return opts
